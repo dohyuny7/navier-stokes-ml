@@ -182,6 +182,14 @@ python generate_final_figures.py
 | `--epochs N` | Training epochs (default: 3000) |
 | `--patience N` | Early stopping patience (default: 300) |
 
+## Current Limitations & Context
+
+While the ML-accelerated initialization demonstrates significant iteration reduction, there are a few important limitations to contextualize these results against production-level CFD workflows:
+
+* **Baseline Comparison**: The reported 4×–33× speedup is measured against a "cold start" (initialized with entirely zero fields). In standard CFD practice, a parameter sweep across Reynolds numbers would typically use a **continuation method** (e.g., using the converged solution from Re = 900 as the initial guess for Re = 1000). Benchmarking the ML initialization against standard continuation methods would provide a more rigorous metric for practical utility.
+* **Geometric Generalization**: The model is trained for a rigidly fixed geometry (unit square cavity) and acts as an highly efficient non-linear interpolator for the Reynolds number scalar. It cannot generalize to new geometries (e.g., aspect ratio changes, airfoils, or internal pipes) without completely retraining the PCA basis and MLP. Moving beyond fixed domains would require adopting geometry-aware architectures like Graph Neural Networks (GNNs) or Fourier Neural Operators (FNOs).
+* **Steady-State Assumption**: The network is currently trained on steady-state solutions up to Re = 2000. While the lid-driven cavity flow remains technically steady up to approximately Re ≈ 8000, secondary instabilities eventually emerge. Because this implementation is built entirely on the steady-state SIMPLE algorithm, this ML initialization approach fundamentally cannot capture transient flow behaviors, time-dependent vortex shedding, or turbulent transitions.
+
 ## References
 
 - Ghia, U., Ghia, K. N., & Shin, C. T. (1982). High-Re solutions for incompressible flow using the Navier-Stokes equations and a multigrid method. *Journal of Computational Physics*, 48(3), 387-411.
