@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# ML data (too large for git — regenerate with generate_data.py)
+ml_data/
+
+# Model file (regenerate with ml_init.py --train)
+ml_model.pt
+ml_model_history.npz
+
+# Results (regenerate with solver.py or generate_final_figures.py)
+results/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
