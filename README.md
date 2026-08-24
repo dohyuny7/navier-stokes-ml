@@ -1,70 +1,72 @@
 # 2D Navier-Stokes Solver with ML-Accelerated Initialization
 
-A from-scratch 2D incompressible Navier-Stokes solver using the SIMPLE algorithm, with a neural network that learns converged flow states to accelerate convergence by 4–33×.
+A from-scratch 2D incompressible Navier-Stokes solver using the SIMPLE algorithm, with a neural network that learns converged flow states to accelerate convergence by roughly 4x to 13x depending on Reynolds number.
 
 Built entirely in Python with NumPy/SciPy (solver), CuPy (GPU backend), and PyTorch (ML initialization).
 
 ![Solver Validation](figures/01_validation.png)
 
-## What This Project Demonstrates
+## What this project demonstrates
 
-- **CFD fundamentals**: Staggered MAC grid, SIMPLE pressure-velocity coupling, QUICK convection via deferred correction — the same algorithms inside commercial solvers like STAR-CCM+ and ANSYS Fluent, implemented transparently from first principles.
-- **GPU acceleration**: CuPy backend with automatic CPU/GPU profiling and hardware selection.
-- **ML-accelerated CFD**: A PCA-compressed neural network predicts the full flow state (u, v, p) for a given Reynolds number, warm-starting the solver and reducing iterations from ~6,000 to ~500. The physics remains exact — the ML initialization only changes where the solver starts, not where it converges.
+The solver implements CFD fundamentals directly: a staggered MAC grid, SIMPLE pressure-velocity coupling, and QUICK convection via deferred correction, the same algorithms used inside commercial codes like STAR-CCM+ and ANSYS Fluent, built here from first principles rather than treated as a black box. A CuPy backend adds GPU acceleration with automatic CPU/GPU profiling and hardware selection.
 
-## Key Results
+On top of that, a PCA-compressed neural network predicts the full flow state (u, v, p) for a given Reynolds number and warm-starts the solver, cutting iteration count from thousands down to several hundred (5,850 to 634 at Re = 1000, for example). The physics doesn't change: the ML initialization only changes where the solver starts, not where it converges.
+
+## Key results
 
 | Metric | Value |
 |--------|-------|
 | Benchmark | Lid-driven cavity, Ghia et al. (1982) |
 | Re range validated | 100, 400, 1000 |
-| ML speedup (unseen Re) | 4.3× – 32.9×, mean 14× |
-| GPU crossover | ~256² cells |
-| Solver convergence | Normalized mass residual < 5×10⁻⁴ |
+| ML speedup (unseen Re) | 4.4x to 13.4x, mean ~10x, across an 8-point Re sweep |
+| GPU crossover | ~512² cells (GPU is slower than CPU below this) |
+| Solver convergence | Normalized mass residual < 5x10⁻⁴ |
 
-### ML-Accelerated Initialization
+### ML-accelerated initialization
 
-The solver's main bottleneck is iteration count — Re=1000 requires ~6,000 SIMPLE iterations from a cold start (u=v=p=0). A small neural network (PCA + MLP, ~4,700 parameters) learns the mapping from Reynolds number to the converged flow state. At inference, the predicted state serves as the initial condition, and the solver converges in ~500 iterations instead of 6,000.
+The solver's main bottleneck is iteration count. Re = 1000 requires roughly 6,000 SIMPLE iterations from a cold start (u=v=p=0). A small neural network (PCA + MLP, ~4,700 parameters) learns the mapping from Reynolds number to the converged flow state. At inference, the predicted state serves as the initial condition, cutting iterations by roughly an order of magnitude.
 
 ![ML Convergence Comparison](figures/07_ml_convergence.png)
 ![ML Speedup](figures/08_ml_speedup.png)
 
-The model generalizes to unseen Reynolds numbers (tested at Re values not present in training data) and preserves solution accuracy — both initialization paths converge to the same solution within the specified tolerance.
+The model generalizes to unseen Reynolds numbers (tested at Re values not present in training data) and preserves solution accuracy: both initialization paths converge to the same solution within the specified tolerance.
 
-### Solver Validation
+### Solver validation
 
 Centerline velocity profiles validated against Ghia, Ghia & Shin (1982) at Re = 100, 400, and 1000. Grid independence confirmed at Re = 400 across 32², 64², and 128² grids.
 
 ![Grid Independence](figures/02_grid_independence.png)
 
-### Flow Physics
+### Flow physics
 
 ![Streamlines](figures/04_streamlines.png)
 ![Pressure Fields](figures/05_pressure.png)
 
 ### Performance
 
+GPU dispatch overhead dominates at this problem's scale, so CuPy is actually slower than plain NumPy for most of the grid sizes tested here. The crossover to a GPU advantage sits close to a 512x512 mesh.
+
 ![GPU Crossover](figures/06_gpu_crossover.png)
 
 ## Architecture
 
 ```
-solver.py          — Driver script with Re-based parameter tuning
-simple.py          — SIMPLE algorithm (momentum, pressure correction, QUICK)
-grid.py            — Staggered MAC grid
-boundary.py        — Lid-driven cavity boundary conditions
-post.py            — Ghia benchmark data, centerline extraction, plotting
+solver.py                  - Driver script with Re-based parameter tuning
+simple.py                  - SIMPLE algorithm (momentum, pressure correction, QUICK)
+grid.py                    - Staggered MAC grid
+boundary.py                - Lid-driven cavity boundary conditions
+post.py                    - Ghia benchmark data, centerline extraction, plotting
 
-generate_data.py   — Generates training data (solver sweep across Re)
-ml_init.py         — PCA + MLP network, training, inference
-benchmark_ml.py    — Cold start vs ML init comparison
-validate_ml.py     — Rigorous generalization and solution identity tests
-evaluate_model.py  — Model diagnostics (training curves, per-Re error)
+generate_data.py           - Generates training data (solver sweep across Re)
+ml_init.py                 - PCA + MLP network, training, inference
+benchmark_ml.py            - Cold start vs ML init comparison
+validate_ml.py             - Rigorous generalization and solution identity tests
+evaluate_model.py          - Model diagnostics (training curves, per-Re error)
 
-generate_final_figures.py  — Reproduces all portfolio figures
+generate_final_figures.py  - Reproduces all portfolio figures
 ```
 
-## Numerical Method
+## Numerical method
 
 **Governing equations**: 2D steady incompressible Navier-Stokes (momentum + continuity).
 
@@ -78,11 +80,11 @@ generate_final_figures.py  — Reproduces all portfolio figures
 
 **Under-relaxation**: Velocity (α_u) and pressure (α_p) under-relaxation factors tuned per Reynolds number. Higher Re requires more conservative relaxation to maintain stability with Jacobi momentum updates.
 
-## ML Initialization Method
+## ML initialization method
 
 **Problem**: The SIMPLE algorithm requires thousands of iterations to converge from a zero initial condition because the flow field must develop from nothing.
 
-**Approach**: Train a small network to predict the converged flow state as a function of Reynolds number. Use this prediction as the initial condition instead of zeros.
+**Approach**: Train a small network to predict the converged flow state as a function of Reynolds number, and use this prediction as the initial condition instead of zeros.
 
 **Architecture**:
 1. **PCA compression**: SVD on the training flow states (concatenated u, v, p vectors of dimension ~49,000) identifies ~6 principal components that capture 99.95% of variance.
@@ -91,9 +93,9 @@ generate_final_figures.py  — Reproduces all portfolio figures
 
 **Training**: 79 converged solutions at Re = 25, 50, 75, ..., 2000. PCA computed on training set only (no data leakage). 80/20 train/val split. AdamW optimizer with cosine annealing, early stopping on validation loss.
 
-**Limitation**: The model is trained for a fixed geometry (unit square cavity) with Re as the only variable. Extending to variable geometry would require parameterizing the domain (e.g., CST weights for airfoils) and training on a geometry-diverse dataset — an open research problem.
+**Limitation**: The model is trained for a fixed geometry (unit square cavity) with Re as the only variable. Extending to variable geometry would require parameterizing the domain (e.g., CST weights for airfoils) and training on a geometry-diverse dataset, which is an open research problem in its own right.
 
-## Quick Start
+## Quick start
 
 ### Requirements
 
@@ -109,7 +111,7 @@ Optional for GPU acceleration:
 cupy
 ```
 
-### Run the Solver
+### Run the solver
 
 ```bash
 # Quick test (Re=100 only)
@@ -125,7 +127,7 @@ python solver.py --Re 1000 --gpu
 python solver.py --Re 1000 --auto   # auto-select CPU/GPU
 ```
 
-### ML Initialization (Full Pipeline)
+### ML initialization (full pipeline)
 
 ```bash
 # Step 1: Generate training data (~30-40 min)
@@ -148,7 +150,7 @@ python validate_ml.py --skip-extrap
 python generate_final_figures.py
 ```
 
-## CLI Reference
+## CLI reference
 
 ### solver.py
 | Flag | Description |
@@ -182,13 +184,15 @@ python generate_final_figures.py
 | `--epochs N` | Training epochs (default: 3000) |
 | `--patience N` | Early stopping patience (default: 300) |
 
-## Current Limitations & Context
+## Current limitations and context
 
-While the ML-accelerated initialization demonstrates significant iteration reduction, there are a few important limitations to contextualize these results against production-level CFD workflows:
+While the ML-accelerated initialization demonstrates a real iteration reduction, a few things are worth keeping in mind before reading these results as a production-ready technique.
 
-* **Baseline Comparison**: The reported 4×–33× speedup is measured against a "cold start" (initialized with entirely zero fields). In standard CFD practice, a parameter sweep across Reynolds numbers would typically use a **continuation method** (e.g., using the converged solution from Re = 900 as the initial guess for Re = 1000). Benchmarking the ML initialization against standard continuation methods would provide a more rigorous metric for practical utility.
-* **Geometric Generalization**: The model is trained for a rigidly fixed geometry (unit square cavity) and acts as an highly efficient non-linear interpolator for the Reynolds number scalar. It cannot generalize to new geometries (e.g., aspect ratio changes, airfoils, or internal pipes) without completely retraining the PCA basis and MLP. Moving beyond fixed domains would require adopting geometry-aware architectures like Graph Neural Networks (GNNs) or Fourier Neural Operators (FNOs).
-* **Steady-State Assumption**: The network is currently trained on steady-state solutions up to Re = 2000. While the lid-driven cavity flow remains technically steady up to approximately Re ≈ 8000, secondary instabilities eventually emerge. Because this implementation is built entirely on the steady-state SIMPLE algorithm, this ML initialization approach fundamentally cannot capture transient flow behaviors, time-dependent vortex shedding, or turbulent transitions.
+**Baseline comparison**: The reported speedup is measured against a cold start (initialized with entirely zero fields). In standard CFD practice, a parameter sweep across Reynolds numbers would typically use a continuation method instead, for example using the converged solution from Re = 900 as the initial guess for Re = 1000. Benchmarking the ML initialization against continuation would be a more rigorous test of its practical value, and I haven't run that comparison yet.
+
+**Geometric generalization**: The model is trained for a fixed geometry (the unit square cavity) and acts as an efficient interpolator over the single Reynolds number input. It cannot generalize to new geometries (aspect ratio changes, airfoils, internal pipes) without retraining the PCA basis and MLP from scratch. Moving beyond a fixed domain would mean adopting a geometry-aware architecture such as a graph neural network or a Fourier neural operator, rather than extending this one.
+
+**Steady-state assumption**: The network is trained on steady-state solutions up to Re = 2000. The lid-driven cavity remains technically steady up to roughly Re ≈ 8000, past which secondary instabilities appear. Because this implementation is built entirely on the steady-state SIMPLE algorithm, the ML initialization approach cannot capture transient behavior, vortex shedding, or turbulent transition.
 
 ## References
 
