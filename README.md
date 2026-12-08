@@ -18,7 +18,7 @@ On top of that, a PCA-compressed neural network predicts the full flow state (u,
 |--------|-------|
 | Benchmark | Lid-driven cavity, Ghia et al. (1982) |
 | Re range validated | 100, 400, 1000 |
-| ML speedup (unseen Re) | 4.4x to 13.4x, mean ~10x, across an 8-point Re sweep |
+| ML speedup vs cold start | 4.4x to 13.4x, mean ~10x, across an 8-point Re sweep that overlaps the training data |
 | GPU crossover | ~512² cells (GPU is slower than CPU below this) |
 | Solver convergence | Normalized mass residual < 5x10⁻⁴ |
 
@@ -29,7 +29,7 @@ The solver's main bottleneck is iteration count. Re = 1000 requires roughly 6,00
 ![ML Convergence Comparison](figures/07_ml_convergence.png)
 ![ML Speedup](figures/08_ml_speedup.png)
 
-The model generalizes to unseen Reynolds numbers (tested at Re values not present in training data) and preserves solution accuracy: both initialization paths converge to the same solution within the specified tolerance.
+The eight sweep points overlap the training data, so these speedups are mostly measured where the network has already seen the converged answer. I haven't published results at unseen Reynolds numbers yet, and I'd expect them to be lower. Both initialization paths converge to the same solution within the specified tolerance.
 
 ### Solver validation
 
@@ -140,7 +140,7 @@ python ml_init.py --train --data ./ml_data
 python evaluate_model.py
 
 # Step 4: Benchmark ML vs cold start
-python benchmark_ml.py --Re 750            # single unseen Re
+python benchmark_ml.py --Re 750            # single Re
 python benchmark_ml.py --sweep             # full sweep
 
 # Step 5: Rigorous validation
