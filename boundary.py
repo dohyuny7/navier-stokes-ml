@@ -9,11 +9,10 @@ not by setting u directly at the top row (u-nodes are at cell centers
 in y, not on the wall itself).
 """
 
-import numpy as np
 from grid import StaggeredGrid
 
 
-def apply_velocity_bc(grid: StaggeredGrid, U_lid: float = 1.0):
+def apply_velocity_bc(grid: StaggeredGrid):
     """Set velocity BCs on wall faces."""
     grid.u[:, 0]       = 0.0   # left wall
     grid.u[:, grid.Nx] = 0.0   # right wall

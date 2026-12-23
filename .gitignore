@@ -6,7 +6,7 @@ __pycache__/
 # ML data (too large for git — regenerate with generate_data.py)
 ml_data/
 
-# Model file (regenerate with ml_init.py --train)
+# Model file (regenerate with ml_init.py)
 ml_model.pt
 ml_model_history.npz
 

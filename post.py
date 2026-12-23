@@ -1,18 +1,29 @@
 """
-post.py — Validation, Visualization, and Analysis
+post.py — Ghia et al. (1982) benchmark data and plots of the solved cavity
 
-- Ghia et al. (1982) benchmark data for Re = 100, 400, 1000
-- Centerline velocity extraction from staggered grid
-- Comparison plots against Ghia
-- Streamline and pressure contour visualization
-- Convergence history plots
+Every plotting function takes a list of cases, so the same code draws a single
+run from solver.py and the multi-Re figures in the README.
 """
 
 import numpy as np
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
+from matplotlib.colors import LinearSegmentedColormap
+
 from grid import StaggeredGrid
+
+BLUE, ORANGE, AQUA = '#257de0', '#f47230', '#00b894'
+SEQUENTIAL = ['#84b9f3', '#257de0', '#0e3d7e']   # coarse to fine
+INK = '#444444'
+BLUES = LinearSegmentedColormap.from_list('blues', SEQUENTIAL)
+
+plt.rcParams.update({
+    'font.size': 11, 'axes.titlesize': 12, 'legend.fontsize': 9,
+    'axes.grid': True, 'grid.alpha': 0.25, 'axes.axisbelow': True,
+    'axes.spines.top': False, 'axes.spines.right': False,
+    'savefig.dpi': 180, 'savefig.bbox': 'tight',
+})
 
 
 # ============================================================================
@@ -45,6 +56,10 @@ GHIA_U = {
         [0.0547, -0.18109], [0.0000,  0.00000],
     ]),
 }
+
+# The Re=400 entry at x = 0.9063 (-0.23827) does not fit its neighbours. It is
+# kept as tabulated and marked separately in the plots.
+SUSPECT_V = {400: 0.9063}
 
 GHIA_V = {
     100: np.array([
@@ -83,8 +98,6 @@ def extract_centerline_u(grid: StaggeredGrid):
     On a uniform grid with even Nx, face index Nx//2 is exactly at x = Lx/2."""
     i_center = grid.Nx // 2
     u_mid = grid.u[:, i_center]
-    if hasattr(u_mid, 'get'):
-        u_mid = u_mid.get()
     y = np.concatenate([[0.0], grid.yc, [grid.Ly]])
     u = np.concatenate([[0.0], u_mid, [1.0]])
     return y, u
@@ -95,8 +108,6 @@ def extract_centerline_v(grid: StaggeredGrid):
     On a uniform grid with even Ny, face index Ny//2 is exactly at y = Ly/2."""
     j_center = grid.Ny // 2
     v_mid = grid.v[j_center, :]
-    if hasattr(v_mid, 'get'):
-        v_mid = v_mid.get()
     x = np.concatenate([[0.0], grid.xc, [grid.Lx]])
     v = np.concatenate([[0.0], v_mid, [0.0]])
     return x, v
@@ -106,114 +117,114 @@ def extract_centerline_v(grid: StaggeredGrid):
 # Plotting
 # ============================================================================
 
-def plot_validation(grid, Re, save_dir="./results"):
-    """Centerline profiles vs Ghia benchmark."""
-    if Re not in GHIA_U:
-        print(f"  No Ghia data for Re={Re}")
-        return
-
-    y, u = extract_centerline_u(grid)
-    x, v = extract_centerline_v(grid)
-    ghia_u = GHIA_U[Re]
-    ghia_v = GHIA_V[Re]
-
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 5))
-
-    ax1.plot(u, y, 'b-', lw=1.5, label=f'Solver ({grid.Nx}×{grid.Ny})')
-    ax1.plot(ghia_u[:, 1], ghia_u[:, 0], 'ro', ms=5, label='Ghia et al. (1982)')
-    ax1.set_xlabel('u / U_lid'); ax1.set_ylabel('y / L')
-    ax1.set_title('u along vertical centerline')
-    ax1.legend(); ax1.grid(True, alpha=0.3)
-
-    ax2.plot(x, v, 'b-', lw=1.5, label=f'Solver ({grid.Nx}×{grid.Ny})')
-    ax2.plot(ghia_v[:, 0], ghia_v[:, 1], 'ro', ms=5, label='Ghia et al. (1982)')
-    ax2.set_xlabel('x / L'); ax2.set_ylabel('v / U_lid')
-    ax2.set_title('v along horizontal centerline')
-    ax2.legend(); ax2.grid(True, alpha=0.3)
-
-    fig.suptitle(f'Lid-Driven Cavity — Re = {Re}', fontsize=14, fontweight='bold')
-    plt.tight_layout()
-    path = f'{save_dir}/validation_Re{Re}.png'
-    plt.savefig(path, dpi=150, bbox_inches='tight')
-    plt.close()
+def save(fig, path):
+    fig.savefig(path)
+    plt.close(fig)
     print(f"  Saved: {path}")
 
 
-def plot_flowfield(grid, Re, save_dir="./results"):
-    """Streamlines + pressure contours."""
-    uc, vc = grid.cell_center_velocity()
-    uc = np.asarray(uc); vc = np.asarray(vc)
-    p = np.asarray(grid.p)
-
-    X, Y = np.meshgrid(grid.xc, grid.yc)
-    speed = np.sqrt(uc**2 + vc**2)
-
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13, 5))
-
-    ax1.streamplot(grid.xc, grid.yc, uc, vc,
-                   color=speed, cmap='coolwarm', density=2.0, linewidth=0.8)
-    ax1.set_title(f'Streamlines (Re={Re})')
-    ax1.set_xlabel('x'); ax1.set_ylabel('y')
-    ax1.set_aspect('equal')
-
-    cp = ax2.contourf(X, Y, p, levels=30, cmap='RdBu_r')
-    plt.colorbar(cp, ax=ax2, label='Pressure')
-    ax2.set_title(f'Pressure Field (Re={Re})')
-    ax2.set_xlabel('x'); ax2.set_ylabel('y')
-    ax2.set_aspect('equal')
-
-    fig.suptitle(f'Lid-Driven Cavity — Re = {Re}', fontsize=14, fontweight='bold')
-    plt.tight_layout()
-    path = f'{save_dir}/flowfield_Re{Re}.png'
-    plt.savefig(path, dpi=150, bbox_inches='tight')
-    plt.close()
-    print(f"  Saved: {path}")
+def _plot_ghia(ax_u, ax_v, Re, color):
+    style = dict(ls='none', marker='o', ms=5, mfc='white', mec=color, mew=1.3)
+    ax_u.plot(GHIA_U[Re][:, 1], GHIA_U[Re][:, 0], **style)
+    x, v = GHIA_V[Re].T
+    suspect = x == SUSPECT_V.get(Re)
+    ax_v.plot(x[~suspect], v[~suspect], **style)
+    ax_v.plot(x[suspect], v[suspect], ls='none', marker='x', ms=6, mec=color)
 
 
-def plot_convergence(residuals, Re, N, save_dir="./results"):
-    """Residual history on log scale."""
-    fig, ax = plt.subplots(figsize=(8, 4))
-    ax.semilogy(range(1, len(residuals)+1), residuals, 'b-', lw=0.8)
-    ax.set_xlabel('Iteration'); ax.set_ylabel('Residual')
-    ax.set_title(f'Convergence History — Re={Re}, {N}×{N}')
-    ax.grid(True, alpha=0.3, which='both')
-    plt.tight_layout()
-    path = f'{save_dir}/convergence_Re{Re}_N{N}.png'
-    plt.savefig(path, dpi=150, bbox_inches='tight')
-    plt.close()
-    print(f"  Saved: {path}")
+def _label_centerlines(ax_u, ax_v):
+    ax_u.set(xlabel='$u / U_{lid}$', ylabel='$y / L$',
+             title='u on the vertical centerline')
+    ax_v.set(xlabel='$x / L$', ylabel='$v / U_{lid}$',
+             title='v on the horizontal centerline')
 
 
-def plot_grid_independence(results, Re, save_dir="./results"):
-    """Overlay centerline profiles from multiple grid resolutions."""
-    if Re not in GHIA_U:
-        return
+def _ghia_legend(ax_u, ax_v, re_list):
+    ax_u.plot([], [], 'o', color=INK, ms=5, mfc='white', mew=1.3,
+              label='Ghia et al. (1982)')
+    if any(Re in SUSPECT_V for Re in re_list):
+        ax_v.plot([], [], 'x', color=INK, ms=6, label='Outlier in the Ghia table')
+        ax_v.legend(loc='upper right')
+    ax_u.legend(loc='lower right')
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 5))
-    colors = ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728']
 
-    for idx, (grid, label) in enumerate(results):
+def plot_validation(cases, path):
+    """Centerline profiles against Ghia. cases: list of (Re, grid)."""
+    fig, (ax_u, ax_v) = plt.subplots(1, 2, figsize=(11, 5), layout='constrained')
+    for (Re, grid), color in zip(cases, (BLUE, ORANGE, AQUA)):
         y, u = extract_centerline_u(grid)
         x, v = extract_centerline_v(grid)
-        c = colors[idx % len(colors)]
-        ax1.plot(u, y, '-', color=c, lw=1.2, label=label)
-        ax2.plot(x, v, '-', color=c, lw=1.2, label=label)
+        ax_u.plot(u, y, color=color, label=f'Re = {Re} ({grid.Nx}×{grid.Ny})')
+        ax_v.plot(x, v, color=color)
+        if Re in GHIA_U:
+            _plot_ghia(ax_u, ax_v, Re, color)
+    _label_centerlines(ax_u, ax_v)
+    _ghia_legend(ax_u, ax_v, [Re for Re, _ in cases])
+    save(fig, path)
 
-    ax1.plot(GHIA_U[Re][:, 1], GHIA_U[Re][:, 0], 'ko', ms=4, label='Ghia et al.')
-    ax2.plot(GHIA_V[Re][:, 0], GHIA_V[Re][:, 1], 'ko', ms=4, label='Ghia et al.')
 
-    ax1.set_xlabel('u / U_lid'); ax1.set_ylabel('y / L')
-    ax1.set_title('u along vertical centerline')
-    ax1.legend(); ax1.grid(True, alpha=0.3)
+def plot_grid_study(grids, Re, path):
+    """Centerline profiles on successively finer grids at one Re."""
+    fig, (ax_u, ax_v) = plt.subplots(1, 2, figsize=(11, 5), layout='constrained')
+    for grid, color in zip(grids, SEQUENTIAL):
+        y, u = extract_centerline_u(grid)
+        x, v = extract_centerline_v(grid)
+        ax_u.plot(u, y, color=color, label=f'{grid.Nx}×{grid.Ny}')
+        ax_v.plot(x, v, color=color)
+    _plot_ghia(ax_u, ax_v, Re, INK)
+    _label_centerlines(ax_u, ax_v)
+    _ghia_legend(ax_u, ax_v, [Re])
+    fig.suptitle(f'Re = {Re}')
+    save(fig, path)
 
-    ax2.set_xlabel('x / L'); ax2.set_ylabel('v / U_lid')
-    ax2.set_title('v along horizontal centerline')
-    ax2.legend(); ax2.grid(True, alpha=0.3)
 
-    fig.suptitle(f'Grid Independence Study — Re = {Re}',
-                 fontsize=14, fontweight='bold')
-    plt.tight_layout()
-    path = f'{save_dir}/grid_independence_Re{Re}.png'
-    plt.savefig(path, dpi=150, bbox_inches='tight')
-    plt.close()
-    print(f"  Saved: {path}")
+def plot_convergence(cases, tol, path):
+    """Residual histories. cases: list of (label, history)."""
+    fig, ax = plt.subplots(figsize=(8, 4.5), layout='constrained')
+    for (label, history), color in zip(cases, (BLUE, ORANGE, AQUA)):
+        ax.semilogy(range(1, len(history) + 1), history, color=color, label=label)
+    ax.axhline(tol, color=INK, ls='--', lw=1, label=f'Tolerance ({tol:.0e})')
+    ax.set(xlabel='SIMPLE iteration', ylabel='Normalized residual')
+    ax.legend()
+    save(fig, path)
+
+
+def _field_axes(n):
+    fig, axes = plt.subplots(1, n, figsize=(4.7 * n + 0.8, 4.6),
+                             layout='constrained', squeeze=False)
+    for ax in axes[0]:
+        ax.set(xlabel='$x / L$', ylabel='$y / L$', aspect='equal',
+               xlim=(0, 1), ylim=(0, 1))
+        ax.grid(False)
+    return fig, axes[0]
+
+
+def plot_streamlines(cases, path):
+    """Streamlines colored by speed. cases: list of (Re, grid)."""
+    fig, axes = _field_axes(len(cases))
+    for ax, (Re, grid) in zip(axes, cases):
+        uc, vc = grid.cell_center_velocity()
+        lines = ax.streamplot(grid.xc, grid.yc, uc, vc, color=np.hypot(uc, vc),
+                              cmap=BLUES, norm=plt.Normalize(0, 1),
+                              density=1.8, linewidth=0.8, arrowsize=0.8)
+        ax.set(title=f'Re = {Re}', xlim=(0, 1), ylim=(0, 1))
+    fig.colorbar(lines.lines, ax=axes, label='Speed / $U_{lid}$', shrink=0.9)
+    save(fig, path)
+
+
+def plot_pressure(cases, path, limit=0.12):
+    """Pressure relative to the cavity center, on one shared scale.
+
+    The lid corners are singular, so the scale is clipped at +/- limit.
+    """
+    fig, axes = _field_axes(len(cases))
+    levels = np.linspace(-limit, limit, 25)
+    for ax, (Re, grid) in zip(axes, cases):
+        j, i = grid.Ny // 2, grid.Nx // 2
+        p = grid.p - grid.p[j-1:j+1, i-1:i+1].mean()
+        filled = ax.contourf(grid.xc, grid.yc, p, levels=levels,
+                             cmap='RdBu_r', extend='both')
+        ax.set_title(f'Re = {Re}')
+    fig.colorbar(filled, ax=axes, shrink=0.9, ticks=levels[::4],
+                 label=r'$(p - p_{center}) / \rho U_{lid}^2$')
+    save(fig, path)

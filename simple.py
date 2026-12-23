@@ -5,15 +5,14 @@ Uniform staggered grid. Scalar dx, dy throughout.
 
 Convection schemes:
     'upwind' — first-order upwind (stable, diffusive)
-    'quick'  — QUICK via deferred correction (third-order, sharp)
+    'quick'  — QUICK via deferred correction, on all faces of u and v
 
-GPU backend: optional CuPy acceleration with auto-profiling.
+GPU backend: optional CuPy acceleration.
 """
 
 import numpy as np
-import time
 from scipy import sparse
-from scipy.sparse.linalg import spsolve, splu
+from scipy.sparse.linalg import splu
 from grid import StaggeredGrid
 from boundary import apply_velocity_bc
 
@@ -26,11 +25,34 @@ except ImportError:
     HAS_GPU = False
 
 
+def quick_correction(F, phi, axis, xp=np):
+    """Flux correction F * (phi_QUICK - phi_upwind) on interior faces.
+
+    phi holds n nodes along `axis`; F holds the n-1 face fluxes between them,
+    positive in the direction of increasing index. For F > 0 on the face
+    between P and E, with W upstream of P:
+
+        phi_QUICK - phi_P = 3/8 (phi_E - phi_P) + 1/8 (phi_P - phi_W)
+
+    and the mirror image for F < 0. Where the far-upstream node would lie
+    outside the domain, the face value falls back to central differencing.
+    """
+    d = xp.diff(xp.moveaxis(phi, axis, 0), axis=0)
+    F = xp.moveaxis(F, axis, 0)
+
+    pos = 0.5 * d
+    pos[1:] = 3/8 * d[1:] + 1/8 * d[:-1]
+    neg = -0.5 * d
+    neg[:-1] = -(3/8 * d[:-1] + 1/8 * d[1:])
+
+    return xp.moveaxis(F * xp.where(F >= 0, pos, neg), 0, axis)
+
+
 class SIMPLESolver:
 
     def __init__(self, grid: StaggeredGrid, Re: float,
                  alpha_u: float = 0.7, alpha_p: float = 0.3,
-                 max_iter: int = 10000, tol: float = 1e-6,
+                 max_iter: int = 100000, tol: float = 1e-5,
                  scheme: str = 'quick', use_gpu: bool = False):
         self.grid = grid
         self.Re = Re
@@ -61,16 +83,26 @@ class SIMPLESolver:
     # ------------------------------------------------------------------
     # Main solve loop
     # ------------------------------------------------------------------
-    def solve(self, U_lid: float = 1.0, verbose: bool = True,
-              auto_profile: bool = False):
+    def step(self, U_lid: float = 1.0) -> float:
+        """One SIMPLE iteration. Returns the largest normalized residual.
+
+        Momentum: sum |a_P u - sum(a_nb u_nb) - b| / (U^2 L), the imbalance of
+        the current field before the update. Mass: sum |div| / (U L) of the
+        predicted velocity, before the pressure correction removes it.
+        """
+        self._solve_u_momentum(U_lid)
+        self._solve_v_momentum(U_lid)
+        apply_velocity_bc(self.grid)
+        raw_res = self._mass_residual_raw()
+        self._solve_pressure_correction(raw_res)
+        self._correct()
+        apply_velocity_bc(self.grid)
+        U, L = abs(U_lid) or 1.0, self.grid.Ly
+        return max(raw_res / (U * L), float(self.mom_res_u) / (U * U * L),
+                   float(self.mom_res_v) / (U * U * L))
+
+    def solve(self, U_lid: float = 1.0, verbose: bool = True):
         grid = self.grid
-
-        if auto_profile:
-            self._profile_and_select(U_lid)
-
-        ref_flux = abs(U_lid) * grid.Ly
-        if ref_flux < 1e-30:
-            ref_flux = 1.0
 
         def pull_to_cpu():
             if self.use_gpu:
@@ -80,20 +112,11 @@ class SIMPLESolver:
                 grid.pp = cp.asnumpy(grid.pp)
 
         for it in range(1, self.max_iter + 1):
-            self._solve_u_momentum(U_lid)
-            self._solve_v_momentum(U_lid)
-            apply_velocity_bc(grid, U_lid)
-
-            raw_res = self._mass_residual_raw()
-            res = raw_res / ref_flux
-
-            self._solve_pressure_correction(raw_res)
-            self._correct()
-            apply_velocity_bc(grid, U_lid)
+            res = self.step(U_lid)
             self.residual_history.append(res)
 
-            if verbose and (it % 200 == 0 or it <= 5):
-                print(f"  Iter {it:5d} | Mass residual: {res:.3e}")
+            if verbose and (it % 1000 == 0 or it <= 5):
+                print(f"  Iter {it:5d} | Residual: {res:.3e}")
 
             if np.isnan(res):
                 print(f"  *** DIVERGED at iteration {it}")
@@ -166,44 +189,22 @@ class SIMPLESolver:
         # South wall (u=0)
         aP[0, :] += 2.0 * aS[0, :]
 
-        # QUICK deferred correction
+        # QUICK deferred correction (wall faces carry no convective flux)
         if self.scheme == 'quick':
-            phi_P = u[:, 1:Nx]
-            phi_E = u[:, 2:Nx+1]
-            phi_W = u[:, 0:Nx-1]
-
-            # East face
-            phi_EE = xp.zeros_like(phi_P)
-            have_EE = xp.ones_like(Fe, dtype=bool)
-            if Nx >= 3:
-                phi_EE[:, :-1] = u[:, 3:Nx+1]
-            have_EE[:, -1] = False
-            ce_neg = xp.where(have_EE,
-                              3/8*(phi_P - phi_E) - 1/8*(phi_E - phi_EE),
-                              0.5*(phi_P - phi_E))
-
-            # West face
-            phi_WW = xp.zeros_like(phi_P)
-            have_WW = xp.ones_like(Fw, dtype=bool)
-            if Nx >= 3:
-                phi_WW[:, 1:] = u[:, 0:Nx-2]
-            have_WW[:, 0] = False
-            cw_pos = xp.where(have_WW,
-                              3/8*(phi_P - phi_W) - 1/8*(phi_W - phi_WW),
-                              0.5*(phi_P - phi_W))
-
-            Sq = -(xp.where(Fe >= 0,
-                            Fe * (3/8*(phi_E - phi_P) - 1/8*(phi_P - phi_W)),
-                            Fe * ce_neg))
-            Sq += (xp.where(Fw >= 0,
-                            Fw * cw_pos,
-                            Fw * (3/8*(phi_W - phi_P) - 1/8*(phi_P - phi_E))))
-            rhs += Sq
+            Fx = 0.5 * (u[:, :-1] + u[:, 1:]) * dy
+            cx = quick_correction(Fx, u, 1, xp)
+            rhs += cx[:, :-1] - cx[:, 1:]
+            if Ny > 1:
+                cy = quick_correction(Fn[:-1, :], u[:, 1:Nx], 0, xp)
+                rhs[:-1, :] -= cy
+                rhs[1:, :] += cy
 
         aP = xp.maximum(aP, 1e-30)
         aP_ur = aP / self.alpha_u
         rhs += (1.0 - self.alpha_u) * aP_ur * u[:, 1:Nx]
-        g.u[:, 1:Nx] = rhs / aP_ur
+        u_new = rhs / aP_ur
+        self.mom_res_u = xp.abs(aP_ur * (u_new - u[:, 1:Nx])).sum()
+        g.u[:, 1:Nx] = u_new
         self.d_u[:, 1:Nx] = dy / aP_ur
 
     # ------------------------------------------------------------------
@@ -253,14 +254,26 @@ class SIMPLESolver:
             rhs[:-1, :] += aN[:-1, :] * v[2:Ny, :];  aP[:-1, :] += aN[:-1, :]
             rhs[1:, :] += aS[1:, :] * v[1:Ny-1, :];   aP[1:, :] += aS[1:, :]
 
-        # N/S walls (v=0 ghost → doubles into aP)
+        # N/S walls (v = 0 on the wall node itself)
         aP[-1, :] += aN[-1, :]
         aP[0, :] += aS[0, :]
+
+        # QUICK deferred correction (wall faces carry no convective flux)
+        if self.scheme == 'quick':
+            Fy = 0.5 * (v[:-1, :] + v[1:, :]) * dx
+            cy = quick_correction(Fy, v, 0, xp)
+            rhs += cy[:-1, :] - cy[1:, :]
+            if Nx > 1:
+                cx = quick_correction(Fe[:, :-1], v[1:Ny, :], 1, xp)
+                rhs[:, :-1] -= cx
+                rhs[:, 1:] += cx
 
         aP = xp.maximum(aP, 1e-30)
         aP_ur = aP / self.alpha_u
         rhs += (1.0 - self.alpha_u) * aP_ur * v[1:Ny, :]
-        g.v[1:Ny, :] = rhs / aP_ur
+        v_new = rhs / aP_ur
+        self.mom_res_v = xp.abs(aP_ur * (v_new - v[1:Ny, :])).sum()
+        g.v[1:Ny, :] = v_new
         self.d_v[1:Ny, :] = dx / aP_ur
 
     # ------------------------------------------------------------------
@@ -276,10 +289,10 @@ class SIMPLESolver:
         aE = xp.zeros((Ny, Nx)); aW = xp.zeros((Ny, Nx))
         aN = xp.zeros((Ny, Nx)); aS = xp.zeros((Ny, Nx))
 
-        aE[:, :-1] = self.d_u[:, 1:Nx] * dy / dx
-        aW[:, 1:]  = self.d_u[:, 1:Nx] * dy / dx
-        aN[:-1, :] = self.d_v[1:Ny, :] * dx / dy
-        aS[1:, :]  = self.d_v[1:Ny, :] * dx / dy
+        aE[:, :-1] = self.d_u[:, 1:Nx] * dy
+        aW[:, 1:]  = self.d_u[:, 1:Nx] * dy
+        aN[:-1, :] = self.d_v[1:Ny, :] * dx
+        aS[1:, :]  = self.d_v[1:Ny, :] * dx
 
         aP_pp = aE + aW + aN + aS
         rhs_2d = ((g.u[:, :Nx] - g.u[:, 1:Nx+1]) * dy
@@ -371,72 +384,4 @@ class SIMPLESolver:
 
             self._lu_cache = None
             self._lu_iter = 0
-            self._refactor_interval = 10  # refactorize every N iters
-
-    # ------------------------------------------------------------------
-    # Auto-profiling (CPU vs GPU)
-    # ------------------------------------------------------------------
-    def _profile_and_select(self, U_lid):
-        if not HAS_GPU:
-            self.use_gpu = False
-            self.xp = np
-            return
-
-        print("\n" + "-"*30)
-        print(" PROFILING HARDWARE...")
-
-        # CPU
-        self.use_gpu = False; self.xp = np
-        self.grid.u = np.array(cp.asnumpy(self.grid.u))
-        self.grid.v = np.array(cp.asnumpy(self.grid.v))
-        self.grid.p = np.array(cp.asnumpy(self.grid.p))
-        self.all_rows = np.array(cp.asnumpy(self.all_rows))
-        self.all_cols = np.array(cp.asnumpy(self.all_cols))
-        self.ref_mask = np.array(cp.asnumpy(self.ref_mask))
-        self.d_u = np.zeros_like(self.grid.u)
-        self.d_v = np.zeros_like(self.grid.v)
-
-        t0 = time.time()
-        for _ in range(5):
-            self._solve_u_momentum(U_lid)
-            self._solve_v_momentum(U_lid)
-            self._solve_pressure_correction(1.0)
-        cpu_time = (time.time() - t0) / 5
-        print(f" CPU: {cpu_time*1000:.1f} ms/iter")
-
-        # GPU
-        self.use_gpu = True; self.xp = cp
-        self.grid.u = cp.array(self.grid.u)
-        self.grid.v = cp.array(self.grid.v)
-        self.grid.p = cp.array(self.grid.p)
-        self.all_rows = cp.array(self.all_rows)
-        self.all_cols = cp.array(self.all_cols)
-        self.ref_mask = cp.array(self.ref_mask)
-        self.d_u = cp.zeros_like(self.grid.u)
-        self.d_v = cp.zeros_like(self.grid.v)
-
-        self._solve_u_momentum(U_lid)
-        self._solve_pressure_correction(1.0)
-
-        t0 = time.time()
-        for _ in range(5):
-            self._solve_u_momentum(U_lid)
-            self._solve_v_momentum(U_lid)
-            self._solve_pressure_correction(1.0)
-        gpu_time = (time.time() - t0) / 5
-        print(f" GPU: {gpu_time*1000:.1f} ms/iter")
-
-        if gpu_time < cpu_time:
-            print(" >> GPU selected.")
-        else:
-            self.use_gpu = False; self.xp = np
-            self.grid.u = cp.asnumpy(self.grid.u)
-            self.grid.v = cp.asnumpy(self.grid.v)
-            self.grid.p = cp.asnumpy(self.grid.p)
-            self.all_rows = cp.asnumpy(self.all_rows)
-            self.all_cols = cp.asnumpy(self.all_cols)
-            self.ref_mask = cp.asnumpy(self.ref_mask)
-            self.d_u = np.zeros_like(self.grid.u)
-            self.d_v = np.zeros_like(self.grid.v)
-            print(" >> CPU selected.")
-        print("-"*30 + "\n")
+            self._refactor_interval = 50  # iterations between LU refactorizations
