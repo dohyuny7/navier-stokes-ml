@@ -23,9 +23,11 @@ from post import (AQUA, BLUE, INK, ORANGE, plot_convergence, plot_grid_study,
                   plot_pressure, plot_streamlines, plot_validation, save)
 
 OUT = './figures'
+YELLOW = '#f2a600'
 STARTS = [('cold', 'Cold start', BLUE),
           ('continuation', 'Continuation from 0.9 Re', ORANGE),
-          ('ml', 'ML prediction', AQUA)]
+          ('ml', 'ML prediction', AQUA),
+          ('interpolation', 'Interpolated training data (no network)', YELLOW)]
 
 
 def solver_figures():
@@ -73,7 +75,7 @@ def ml_figures(data):
     fig, axes = plt.subplots(2, 4, figsize=(16, 7), sharey=True,
                              layout='constrained')
     for ax, r in zip(axes.flat, results):
-        for key, label, color in STARTS:
+        for key, label, color in STARTS[:3]:
             h = r[key]['history']
             ax.semilogy(np.arange(len(h)) * data['history_stride'] + 1, h,
                         color=color, lw=1.4, label=label)
@@ -88,22 +90,15 @@ def ml_figures(data):
 
     x = np.arange(len(results))
     its = {k: np.array([r[k]['iterations'] for r in results]) for k, _, _ in STARTS}
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13, 4.8), layout='constrained')
+    fig, ax = plt.subplots(figsize=(11, 5), layout='constrained')
     for i, (key, label, color) in enumerate(STARTS):
-        ax1.bar(x + 0.27 * (i - 1), its[key], 0.25, color=color, label=label)
-    ax1.set(ylabel='Iterations to converge', title='Iterations by starting point')
-    for i, (key, label, color) in enumerate(STARTS[:2]):
-        bars = ax2.bar(x + 0.4 * (i - 0.5), its[key] / its['ml'], 0.37, color=color,
-                       label='vs ' + label[0].lower() + label[1:])
-        ax2.bar_label(bars, fmt='%.1f', fontsize=8, color=INK, padding=2)
-    ax2.axhline(1, color=INK, ls='--', lw=1)
-    ax2.set(ylabel='Iteration ratio (×)', title='Iterations saved by the ML start')
-    for ax in (ax1, ax2):
-        ax.set_xticks(x, [r['Re'] for r in results])
-        ax.set_xlabel('Re (none in the training data)')
-        ax.grid(axis='x', visible=False)
-        ax.margins(y=0.25)
-        ax.legend(loc='upper right')
+        bars = ax.bar(x + 0.21 * (i - 1.5), its[key], 0.19, color=color, label=label)
+        ax.bar_label(bars, fontsize=7, color=INK, padding=2)
+    ax.set(ylabel='Iterations to converge', xlabel='Re (none in the training data)')
+    ax.set_xticks(x, [r['Re'] for r in results])
+    ax.grid(axis='x', visible=False)
+    ax.margins(y=0.3)
+    ax.legend(loc='upper right', ncols=2)
     save(fig, f'{OUT}/08_ml_speedup.png')
 
 

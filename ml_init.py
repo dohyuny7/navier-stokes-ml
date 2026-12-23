@@ -104,7 +104,7 @@ def compute_pca(states, variance_target, max_components):
 
 
 def train_model(data_dir, epochs=3000, lr=1e-3, hidden=64, max_components=30,
-                variance_target=0.999, batch_size=16, patience=300, seed=0,
+                variance_target=0.99999, batch_size=16, patience=300, seed=0,
                 save_path=MODEL_PATH):
     torch.manual_seed(seed)
     Re, states = load_states(data_dir)
