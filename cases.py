@@ -11,7 +11,8 @@ from boundary import apply_velocity_bc
 from simple import SIMPLESolver, HAS_GPU
 
 # Normalized mass residual. Looser values stop while the flow is still
-# developing: at 5e-4 the Re=400, 128x128 field is >10% from converged.
+# developing. On 128x128, 5e-4 leaves the velocity field 12-13% (Re=400) and
+# 5-6% (Re=1000) from the 1e-6 solution; 1e-5 leaves 0.2% and 0.3%.
 TOL = 1e-5
 MAX_ITER = 200000
 

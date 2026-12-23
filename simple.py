@@ -376,4 +376,4 @@ class SIMPLESolver:
 
             self._lu_cache = None
             self._lu_iter = 0
-            self._refactor_interval = 10  # refactorize every N iters
+            self._refactor_interval = 50  # iterations between LU refactorizations
