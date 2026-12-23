@@ -20,7 +20,8 @@ On top of that, a PCA-compressed neural network predicts the full flow state (u,
 | Largest centerline velocity difference from Ghia | 0.011 U_lid (one outlying table entry excluded, see below) |
 | Iterations saved vs cold start | 2.9x to 11.1x, mean 6.8x, over 8 unseen Re |
 | Iterations saved vs continuation from 0.9 Re | 1.7x to 3.8x, mean 2.6x, same 8 Re |
-| GPU time per iteration | Lower than the CPU on grids finer than roughly 440² |
+| GPU vs CPU solution | Same velocity field to within 2 x 10⁻⁶ (relative L2) at Re = 100, 400, 1000 |
+| GPU speed | Slower than the CPU on the validation grids (64², 128²); lower time per iteration above roughly 440² |
 | Convergence | Normalized mass and momentum residuals < 10⁻⁵ |
 
 ### Solver validation
@@ -68,11 +69,21 @@ The final velocity fields from the cold and ML starts agree to within 0.13% (rel
 
 The lid corners are singular, so the pressure scale is clipped to show the core of the cavity.
 
-### CPU and GPU time per iteration
+### CPU and GPU
 
 ![CPU and GPU](figures/06_gpu_crossover.png)
 
 Measured on a Core i7-14700F and an RTX 5070 Ti. GPU time is nearly constant at about 120 to 130 ms which points to dispatch overhead rather than arithmetic, so the CPU is faster up to 384² and the GPU is about 1.4x faster per iteration at 512². The right panel shows that the two are not doing equal work: see [Limitations](#limitations).
+
+Solved to convergence, the GPU backend reproduces the CPU results, but on these small grids it is far slower:
+
+| Case | CPU iterations | GPU iterations | CPU time | GPU time | Velocity difference (relative L2) |
+|---|---|---|---|---|---|
+| Re = 100, 64² | 3,146 | 3,146 | 2.6 s | 382 s | 5 x 10⁻⁹ |
+| Re = 400, 64² | 2,412 | 2,411 | 2.0 s | 314 s | 1 x 10⁻⁶ |
+| Re = 1000, 128² | 8,267 | 8,266 | 28 s | 1,043 s | 2 x 10⁻⁷ |
+
+Each case was run once on a desktop with other programs open, so the times are approximate.
 
 ## Architecture
 
@@ -166,7 +177,7 @@ Each script lists its options with `--help`.
 
 **Basic momentum solver**: One Jacobi sweep per iteration is simple and vectorizes well, but it is why a 128² case takes thousands of iterations. A stronger momentum solver would shrink the cold-start counts, and probably the savings measured against them.
 
-**GPU pressure solve**: The conjugate gradient solve is capped at 100 iterations, so on fine grids each GPU iteration corrects less of the mass imbalance than a CPU iteration (figure above, right). Time per iteration is therefore not the same as time to solution, which I have not measured on the GPU.
+**GPU pressure solve**: The conjugate gradient solve is capped at 100 iterations, so on fine grids each GPU iteration corrects less of the mass imbalance than a CPU iteration (figure above, right). This did not change the iteration count on the 64² and 128² cases above. I have not solved a finer grid to convergence on the GPU, so the lower time per iteration above roughly 440² is not evidence of a faster solve.
 
 **Steady state only**: The cavity flow is steady up to roughly Re ≈ 8000. The solver is a steady-state SIMPLE algorithm and the network is trained on steady solutions up to Re = 2000, so neither captures transient flow, vortex shedding or turbulence. The solver has not been checked above Re = 2000.
 
