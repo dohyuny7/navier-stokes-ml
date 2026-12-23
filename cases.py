@@ -18,20 +18,22 @@ MAX_ITER = 200000
 
 
 def relaxation(Re):
-    """(alpha_u, alpha_p), tuned so the Jacobi momentum updates stay stable."""
+    """(alpha_u, alpha_p), tuned so the Jacobi momentum updates stay stable.
+
+    Checked on 128x128 up to Re=2000. At Re=2000, (0.2, 0.1) oscillates
+    instead of converging.
+    """
     if Re <= 400:
         return 0.7, 0.3
     if Re <= 1000:
         return 0.3, 0.1
-    if Re <= 3200:
+    if Re <= 1500:
         return 0.2, 0.1
     return 0.15, 0.08
 
 
 def default_grid(Re):
-    if Re <= 400:
-        return 64
-    return 128 if Re <= 1000 else 256
+    return 64 if Re <= 400 else 128
 
 
 def make_solver(Re, N, tol=TOL, scheme='quick', use_gpu=False,

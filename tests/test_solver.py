@@ -6,7 +6,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
-from cases import run_case
+from cases import make_solver, run_case
 from post import GHIA_U, GHIA_V, extract_centerline_u, extract_centerline_v
 from simple import quick_correction
 
@@ -45,3 +45,13 @@ def test_mass_is_conserved():
     grid, _, _ = run_case(100, 32)
     div = np.diff(grid.u, axis=1) * grid.dy + np.diff(grid.v, axis=0) * grid.dx
     assert np.abs(div).sum() < 1e-4
+
+
+def test_pressure_correction_removes_the_mass_imbalance():
+    solver = make_solver(100, 32)
+    solver._solve_u_momentum(1.0)
+    solver._solve_v_momentum(1.0)
+    before = solver._mass_residual_raw()
+    solver._solve_pressure_correction(before)
+    solver._correct()
+    assert solver._mass_residual_raw() < 1e-10 * before

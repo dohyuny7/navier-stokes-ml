@@ -16,6 +16,8 @@ import json
 import os
 import time
 
+import numpy as np
+
 from cases import make_solver
 from simple import HAS_GPU
 
@@ -23,8 +25,12 @@ OUT = './figures/data/gpu_timing.json'
 SIZES = [32, 64, 128, 256, 384, 512]
 
 
-def benchmark(N, use_gpu, warmup=20, repeats=5, n=10):
-    """Return per-iteration times in ms (one per repeat) and mass_left."""
+def benchmark(N, use_gpu, warmup=50, repeats=5, n=50):
+    """Return per-iteration times in ms (one per repeat) and mass_left.
+
+    Each repeat is 50 iterations, so it includes exactly one refactorization
+    of the CPU pressure matrix.
+    """
     solver = make_solver(400, N, use_gpu=use_gpu)
     for _ in range(warmup):
         solver.step()
@@ -32,8 +38,13 @@ def benchmark(N, use_gpu, warmup=20, repeats=5, n=10):
     for _ in range(repeats):
         t0 = time.perf_counter()
         for _ in range(n):
-            before = solver.step()   # returns a Python float: GPU is synced
+            solver.step()        # returns a Python float: GPU is synced
         times.append((time.perf_counter() - t0) / n * 1e3)
+    solver._solve_u_momentum(1.0)
+    solver._solve_v_momentum(1.0)
+    before = solver._mass_residual_raw()
+    solver._solve_pressure_correction(before)
+    solver._correct()
     return times, solver._mass_residual_raw() / before
 
 
@@ -54,8 +65,8 @@ def main():
         results['cases'].append(dict(N=N, cpu_ms=cpu, gpu_ms=gpu,
                                      cpu_mass_left=cpu_left,
                                      gpu_mass_left=gpu_left))
-        print(f"  {N:4d}²: CPU {min(cpu):8.2f} ms (mass left {cpu_left:.1e}) | "
-              f"GPU {min(gpu):8.2f} ms (mass left {gpu_left:.1e})", flush=True)
+        print(f"  {N:4d}²: CPU {np.mean(cpu):8.2f} ms (mass left {cpu_left:.1e}) | "
+              f"GPU {np.mean(gpu):8.2f} ms (mass left {gpu_left:.1e})", flush=True)
 
     os.makedirs(os.path.dirname(args.out), exist_ok=True)
     with open(args.out, 'w') as f:

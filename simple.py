@@ -84,7 +84,12 @@ class SIMPLESolver:
     # Main solve loop
     # ------------------------------------------------------------------
     def step(self, U_lid: float = 1.0) -> float:
-        """One SIMPLE iteration. Returns sum |div| before the correction."""
+        """One SIMPLE iteration. Returns the largest normalized residual.
+
+        Momentum: sum |a_P u - sum(a_nb u_nb) - b| / (U^2 L), the imbalance of
+        the current field before the update. Mass: sum |div| / (U L) of the
+        predicted velocity, before the pressure correction removes it.
+        """
         self._solve_u_momentum(U_lid)
         self._solve_v_momentum(U_lid)
         apply_velocity_bc(self.grid)
@@ -92,13 +97,12 @@ class SIMPLESolver:
         self._solve_pressure_correction(raw_res)
         self._correct()
         apply_velocity_bc(self.grid)
-        return raw_res
+        U, L = abs(U_lid) or 1.0, self.grid.Ly
+        return max(raw_res / (U * L), float(self.mom_res_u) / (U * U * L),
+                   float(self.mom_res_v) / (U * U * L))
 
     def solve(self, U_lid: float = 1.0, verbose: bool = True):
         grid = self.grid
-        ref_flux = abs(U_lid) * grid.Ly
-        if ref_flux < 1e-30:
-            ref_flux = 1.0
 
         def pull_to_cpu():
             if self.use_gpu:
@@ -108,11 +112,11 @@ class SIMPLESolver:
                 grid.pp = cp.asnumpy(grid.pp)
 
         for it in range(1, self.max_iter + 1):
-            res = self.step(U_lid) / ref_flux
+            res = self.step(U_lid)
             self.residual_history.append(res)
 
             if verbose and (it % 1000 == 0 or it <= 5):
-                print(f"  Iter {it:5d} | Mass residual: {res:.3e}")
+                print(f"  Iter {it:5d} | Residual: {res:.3e}")
 
             if np.isnan(res):
                 print(f"  *** DIVERGED at iteration {it}")
@@ -198,7 +202,9 @@ class SIMPLESolver:
         aP = xp.maximum(aP, 1e-30)
         aP_ur = aP / self.alpha_u
         rhs += (1.0 - self.alpha_u) * aP_ur * u[:, 1:Nx]
-        g.u[:, 1:Nx] = rhs / aP_ur
+        u_new = rhs / aP_ur
+        self.mom_res_u = xp.abs(aP_ur * (u_new - u[:, 1:Nx])).sum()
+        g.u[:, 1:Nx] = u_new
         self.d_u[:, 1:Nx] = dy / aP_ur
 
     # ------------------------------------------------------------------
@@ -265,7 +271,9 @@ class SIMPLESolver:
         aP = xp.maximum(aP, 1e-30)
         aP_ur = aP / self.alpha_u
         rhs += (1.0 - self.alpha_u) * aP_ur * v[1:Ny, :]
-        g.v[1:Ny, :] = rhs / aP_ur
+        v_new = rhs / aP_ur
+        self.mom_res_v = xp.abs(aP_ur * (v_new - v[1:Ny, :])).sum()
+        g.v[1:Ny, :] = v_new
         self.d_v[1:Ny, :] = dx / aP_ur
 
     # ------------------------------------------------------------------
@@ -281,10 +289,10 @@ class SIMPLESolver:
         aE = xp.zeros((Ny, Nx)); aW = xp.zeros((Ny, Nx))
         aN = xp.zeros((Ny, Nx)); aS = xp.zeros((Ny, Nx))
 
-        aE[:, :-1] = self.d_u[:, 1:Nx] * dy / dx
-        aW[:, 1:]  = self.d_u[:, 1:Nx] * dy / dx
-        aN[:-1, :] = self.d_v[1:Ny, :] * dx / dy
-        aS[1:, :]  = self.d_v[1:Ny, :] * dx / dy
+        aE[:, :-1] = self.d_u[:, 1:Nx] * dy
+        aW[:, 1:]  = self.d_u[:, 1:Nx] * dy
+        aN[:-1, :] = self.d_v[1:Ny, :] * dx
+        aS[1:, :]  = self.d_v[1:Ny, :] * dx
 
         aP_pp = aE + aW + aN + aS
         rhs_2d = ((g.u[:, :Nx] - g.u[:, 1:Nx+1]) * dy
