@@ -20,7 +20,7 @@ On top of that, a PCA-compressed neural network predicts the full flow state (u,
 | Largest centerline velocity difference from Ghia | 0.011 U_lid (one outlying table entry excluded, see below) |
 | Iterations saved vs cold start | 2.9x to 11.1x, mean 6.8x, over 8 unseen Re |
 | Iterations saved vs continuation from 0.9 Re | 1.7x to 3.8x, mean 2.6x, same 8 Re |
-| GPU time per iteration | Lower than the CPU above roughly 440² cells |
+| GPU time per iteration | Lower than the CPU on grids finer than roughly 440² |
 | Convergence | Normalized mass and momentum residuals < 10⁻⁵ |
 
 ### Solver validation
@@ -72,7 +72,7 @@ The lid corners are singular, so the pressure scale is clipped to show the core 
 
 ![CPU and GPU](figures/06_gpu_crossover.png)
 
-Measured on a Core i7-14700F and an RTX 5070 Ti. GPU time is nearly constant at about 120 to 130 ms because dispatch overhead dominates on these grids, so the CPU is faster up to 384² and the GPU is about 1.4x faster per iteration at 512². The right panel shows that the two are not doing equal work: see [Limitations](#limitations).
+Measured on a Core i7-14700F and an RTX 5070 Ti. GPU time is nearly constant at about 120 to 130 ms which points to dispatch overhead rather than arithmetic, so the CPU is faster up to 384² and the GPU is about 1.4x faster per iteration at 512². The right panel shows that the two are not doing equal work: see [Limitations](#limitations).
 
 ## Architecture
 
@@ -160,7 +160,7 @@ Each script lists its options with `--help`.
 
 ## Limitations
 
-**The network is not the best use of its own training data**: Linear interpolation between the two nearest training solutions gives a better starting point than the network at every Re tested. With a single input and samples every 25 in Re, there is little left for a network to learn. A learned map would have to earn its place with more input parameters or much sparser data, which this project does not test.
+**The network is not the best use of its own training data**: Linear interpolation between the two nearest training solutions needs fewer iterations than the network at every Re tested. With a single input and samples every 25 in Re, there is little left for a network to learn. A learned map would have to earn its place with more input parameters or much sparser data, which this project does not test.
 
 **Upfront cost**: The iteration counts leave out the 79 solves that produce the training data, so the ML start only pays off when many further Re are needed.
 
